@@ -15,7 +15,7 @@ defmodule MailParser do
     force_build: System.get_env("FORCE_BUILD") in ["1", "true"],
     version: version
 
-  alias __MODULE__.Attachment
+  alias __MODULE__.{Attachment, Email}
 
   @doc """
   Extracts attachments from an email.
@@ -68,4 +68,24 @@ defmodule MailParser do
   """
   @spec extract_attachments_to_disk(String.t(), keyword()) :: {:ok, [String.t()]} | :error
   def extract_attachments_to_disk(_raw_message, _opts \\ []), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Strips attachments from an email and returns the core message content.
+
+  Parses the raw email message and returns a struct containing headers, text body,
+  and HTML body with all attachment-related content removed.
+
+  ### Example
+
+      iex> raw_message = "From: test@example.com\\nTo: user@example.com\\nSubject: Test\\n\\nHello World"
+      iex> MailParser.strip_attachments(raw_message)
+      {:ok, %MailParser.Email{
+        headers: %{"From" => "test@example.com", "To" => "user@example.com", "Subject" => "Test"},
+        text_body: "Hello World",
+        html_body: nil
+      }}
+
+  """
+  @spec strip_attachments(String.t()) :: {:ok, Email.t()} | :error
+  def strip_attachments(_raw_message), do: :erlang.nif_error(:nif_not_loaded)
 end

@@ -3,6 +3,7 @@ use rustler::{Atom, Binary, Env, Error, NifResult, NifStruct, OwnedBinary, Term}
 use rustler::{Decoder, Encoder};
 use std::fs;
 use std::path::Path;
+use std::collections::HashMap;
 
 mod atoms {
     rustler::atoms! {
@@ -19,6 +20,14 @@ struct Attachment {
     name: String,
     content_type: Option<String>,
     content_bytes: ContentBytes,
+}
+
+#[derive(Clone, Debug, NifStruct)]
+#[module = "MailParser.Email"]
+struct Email {
+    headers: HashMap<String, String>,
+    text_body: Option<String>,
+    html_body: Option<String>,
 }
 
 impl From<&MessagePart<'_>> for Attachment {
@@ -147,6 +156,50 @@ fn write_to_disk(attachments: &Vec<Attachment>, directory: &str, prefix: &str) -
     Ok(filenames)
 }
 
+impl From<&Message<'_>> for Email {
+    fn from(message: &Message) -> Self {
+        // Extract headers as HashMap, excluding attachment-related headers
+        let mut headers = HashMap::new();
+        for header in message.headers() {
+            let name = header.name();
+            let header_name = name.to_lowercase();
+            
+            // Skip attachment-related headers
+            if header_name.starts_with("content-disposition") 
+                || header_name.starts_with("content-transfer-encoding") {
+                continue;
+            }
+            
+            let value = match header.value() {
+                mail_parser::HeaderValue::Text(text) => text.to_string(),
+                mail_parser::HeaderValue::TextList(list) => list.join(", "),
+                mail_parser::HeaderValue::Address(addr) => format!("{:?}", addr),
+                mail_parser::HeaderValue::AddressList(list) => format!("{:?}", list),
+                mail_parser::HeaderValue::DateTime(dt) => dt.to_rfc3339(),
+                mail_parser::HeaderValue::ContentType(ct) => format!("{:?}", ct),
+                _ => format!("{:?}", header.value()),
+            };
+            
+            // Skip content-type headers that indicate attachments
+            if header_name.starts_with("content-type") && value.to_lowercase().contains("attachment") {
+                continue;
+            }
+            
+            headers.insert(name.to_string(), value);
+        }
+
+        // Extract text and HTML bodies
+        let text_body = message.body_text(0).map(|s| s.to_string());
+        let html_body = message.body_html(0).map(|s| s.to_string());
+
+        Email {
+            headers,
+            text_body,
+            html_body,
+        }
+    }
+}
+
 #[rustler::nif]
 fn extract_nested_attachments(raw_message: &str) -> NifResult<(Atom, Vec<Attachment>)> {
     match Message::parse(raw_message.as_bytes()) {
@@ -177,4 +230,15 @@ fn extract_attachments_to_disk(raw_message: &str, opts: Term) -> NifResult<(Atom
     }
 }
 
-rustler::init!("Elixir.MailParser", [extract_nested_attachments, extract_attachments_to_disk]);
+#[rustler::nif]
+fn strip_attachments(raw_message: &str) -> NifResult<(Atom, Email)> {
+    match Message::parse(raw_message.as_bytes()) {
+        Some(message) => {
+            let email = Email::from(&message);
+            Ok((atoms::ok(), email))
+        },
+        None => Err(Error::Atom("error")),
+    }
+}
+
+rustler::init!("Elixir.MailParser", [extract_nested_attachments, extract_attachments_to_disk, strip_attachments]);
